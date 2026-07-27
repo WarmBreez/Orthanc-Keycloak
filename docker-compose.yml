@@ -1,0 +1,184 @@
+services:
+
+  nginx:
+    image: orthancteam/orthanc-nginx:26.4.0
+    depends_on: [orthanc, orthanc-auth-service, keycloak]
+    restart: unless-stopped
+    ports: ["80:80"]
+# if setting ENABLE_HTTPS: "true" env var, uncomment the following 4 lines and comment the line with 'ports: ["80:80"]'
+#    ports: ["443:443"]
+#    volumes:
+#      - /.../crt.pem:/etc/nginx/tls/crt.pem
+#      - /.../key.pem:/etc/nginx/tls/key.pem
+# if using orthancteam/orthanc-nginx-certbot image, map the volume
+#    volumes:
+#      - tls:/etc/letsencrypt
+    environment:
+      ENABLE_ORTHANC: "true"
+      ENABLE_KEYCLOAK: "true"
+      ENABLE_ORTHANC_TOKEN_SERVICE: "false"
+      ENABLE_HTTPS: "${ENABLE_HTTPS:-false}"
+# to use OHIF-plugin: you don't need the OHIF reverse proxy
+      ENABLE_OHIF: "true"
+    networks:
+      - orthanc_net
+
+  orthanc:
+    image: orthancteam/orthanc:26.7.0
+    volumes:
+      - ./data/orthanc-storage:/var/lib/orthanc/db
+      - ./dicom-modalities.json:/etc/orthanc/dicom-modalities.json:ro
+    depends_on: [orthanc-db]
+    restart: unless-stopped
+    ports:
+      - "${ORTHANC_DICOM_BIND:-4242}:4242"
+    environment:
+      STONE_WEB_VIEWER_PLUGIN_ENABLED: "true"
+      DICOM_WEB_PLUGIN_ENABLED: "true"
+      STL_PLUGIN_ENABLED: "true"
+      ORTHANC__POSTGRESQL__HOST: "orthanc-db"
+      ORTHANC__POSTGRESQL__TRANSACTION_MODE: "ReadCommitted"
+      VERBOSE_ENABLED: "true"
+      VERBOSE_STARTUP: "true"
+      ORTHANC_JSON: |
+        {
+          "Name": "Orthanc",
+          "Worklists": {
+            "Enable": true,
+            "SaveInOrthancDatabase": true
+          },
+          "OrthancExplorer2": {
+            "IsDefaultUI": true,
+            "UiOptions": {
+              "EnableShares": true,
+              "EnableSharesByEmail": false,
+              "ShareDuration": 0,
+              "EnableOpenInOhifViewer3": true,
+              "OhifViewer3PublicRoot": "${PUBLIC_SCHEME}://${PUBLIC_HOST}/ohif/",
+              "ViewersOrdering": [ "stone-webviewer", "ohif", "ohif-vr", "ohif-seg", "ohif-micro", "wsi"]
+            },
+            "Tokens" : {
+              "InstantLinksValidity": 3600,
+              "ShareType": "ohif-viewer-publication",
+              "LandingOptions" : [
+                { "Type" : "open-viewer-button" },
+                { "Type" : "download-study" }
+              ]
+            },
+            "Keycloak" : {
+              "Enable": true,
+              "Url": "${PUBLIC_SCHEME}://${PUBLIC_HOST}/keycloak/",
+              "Realm": "orthanc",
+              "ClientId": "orthanc"
+            }
+          },
+          "AuthenticationEnabled": false,
+          "Authorization": {
+            "WebServiceRootUrl": "http://orthanc-auth-service:8000/",
+            "WebServiceUsername": "${AUTH_SERVICE_USER}",
+            "WebServicePassword": "${AUTH_SERVICE_PASSWORD}",
+            "StandardConfigurations" : [
+              "osimis-web-viewer",
+              "stone-webviewer",
+              "orthanc-explorer-2",
+              "ohif",
+              "stl"
+            ],
+            "TokenHttpHeaders" : [ "api-key" ],
+            "CheckedLevel": "studies"
+          },
+          "DicomAet": "${DICOM_AET:-ORTHANC}",
+          "DicomPort": 4242,
+          "DefaultEncoding": "Utf8",
+          "DicomAlwaysAllowEcho": true,
+          "DicomAlwaysAllowStore": true,
+          "DicomAlwaysAllowFind": false,
+          "DicomAlwaysAllowGet": false,
+          "DicomAlwaysAllowMove": false,
+          "DicomModalitiesInDatabase": false,
+          "OrthancPeersInDatabase": true,
+          "DicomWeb": {
+            "Enable": true,
+            "PublicRoot": "/orthanc/dicom-web/"
+          }
+        }
+    networks:
+      - orthanc_net
+
+  orthanc-auth-service:
+    image: orthancteam/orthanc-auth-service:26.4.0
+    ports: ["8000:8000"]
+    volumes:
+      - ./permissions.jsonc:/orthanc_auth_service/permissions.json
+    depends_on: [keycloak]
+    restart: unless-stopped
+    environment:
+      SECRET_KEY: "${AUTH_SECRET_KEY}"
+      ENABLE_KEYCLOAK: "true"
+      KEYCLOAK_CLIENT_SECRET: "${KEYCLOAK_CLIENT_SECRET}"
+      PUBLIC_ORTHANC_ROOT: "${PUBLIC_SCHEME}://${PUBLIC_HOST}/orthanc/"
+      PUBLIC_LANDING_ROOT: "${PUBLIC_SCHEME}://${PUBLIC_HOST}/orthanc/ui/app/token-landing.html"
+      PUBLIC_OHIF_ROOT: "${PUBLIC_SCHEME}://${PUBLIC_HOST}/ohif/"
+      USERS: |
+        {
+          "${AUTH_SERVICE_USER}": "${AUTH_SERVICE_PASSWORD}"
+        }
+      ENABLE_EMAILS: "false"
+    networks:
+      - orthanc_net
+
+  orthanc-db:
+    image: postgres:18
+    restart: unless-stopped
+    volumes:
+      - ./data/orthanc-db:/var/lib/postgresql/18/docker
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: "trust"
+    networks:
+      - orthanc_net
+
+  ohif:
+    image: orthancteam/ohif-v3:26.4.0
+    restart: unless-stopped
+    networks:
+      - orthanc_net
+
+  keycloak:
+    image: orthancteam/orthanc-keycloak:26.4.0
+    depends_on: [keycloak-db]
+    restart: unless-stopped
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: "${KC_BOOTSTRAP_ADMIN_USERNAME}"
+      KC_BOOTSTRAP_ADMIN_PASSWORD: "${KC_BOOTSTRAP_ADMIN_PASSWORD}"
+      KC_DB: "postgres"
+      KC_DB_URL: "jdbc:postgresql://keycloak-db:5432/${KEYCLOAK_DB_NAME}"
+      KC_DB_USERNAME: "${KEYCLOAK_DB_USER}"
+      KC_DB_PASSWORD: "${KEYCLOAK_DB_PASSWORD}"
+      KC_HOSTNAME: "${PUBLIC_SCHEME}://${PUBLIC_HOST}/keycloak"
+      KC_HOSTNAME_STRICT: "true"
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: "xforwarded"
+    networks:
+      - orthanc_net
+
+  keycloak-db:
+    image: postgres:18
+    restart: unless-stopped
+    volumes:
+      - ./data/keycloak-db:/var/lib/postgresql/18/docker
+    environment:
+      POSTGRES_PASSWORD: "${KEYCLOAK_DB_PASSWORD}"
+      POSTGRES_USER: "${KEYCLOAK_DB_USER}"
+      POSTGRES_DB: "${KEYCLOAK_DB_NAME}"
+    networks:
+      - orthanc_net
+
+# Данные на хосте:
+#   ./data/orthanc-storage  — DICOM
+#   ./data/orthanc-db       — индекс Orthanc
+#   ./data/keycloak-db      — Keycloak
+
+networks:
+  orthanc_net:
+    external: true
+    name: orthanc_net
