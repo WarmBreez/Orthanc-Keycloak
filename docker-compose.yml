@@ -1,7 +1,7 @@
 services:
 
   nginx:
-    image: orthancteam/orthanc-nginx:26.4.0
+    image: orthancteam/orthanc-nginx:26.11.3
     depends_on: [orthanc, orthanc-auth-service, keycloak]
     restart: unless-stopped
     ports: ["80:80"]
@@ -24,15 +24,18 @@ services:
       - orthanc_net
 
   orthanc:
-    image: orthancteam/orthanc:26.7.0
+    image: orthancteam/orthanc:26.11.1
     volumes:
       - ./data/orthanc-storage:/var/lib/orthanc/db
       - ./dicom-modalities.json:/etc/orthanc/dicom-modalities.json:ro
+      - ./data/orthanc-files:/var/lib/orthanc/files
     depends_on: [orthanc-db]
     restart: unless-stopped
     ports:
       - "${ORTHANC_DICOM_BIND:-4242}:4242"
     environment:
+      ORTHANC__POSTGRESQL__ENABLE_INDEX: "true"
+      ORTHANC__POSTGRESQL__ENABLE_STORAGE: "false"
       STONE_WEB_VIEWER_PLUGIN_ENABLED: "true"
       DICOM_WEB_PLUGIN_ENABLED: "true"
       STL_PLUGIN_ENABLED: "true"
@@ -43,6 +46,8 @@ services:
       ORTHANC_JSON: |
         {
           "Name": "Orthanc",
+          "DicomScuTimeout": 600,
+          "DicomScpTimeout": 600,
           "Worklists": {
             "Enable": true,
             "SaveInOrthancDatabase": true
@@ -50,6 +55,7 @@ services:
           "OrthancExplorer2": {
             "IsDefaultUI": true,
             "UiOptions": {
+              "EnableChangePassword": false,
               "EnableShares": true,
               "EnableSharesByEmail": false,
               "ShareDuration": 0,
@@ -100,13 +106,23 @@ services:
           "DicomWeb": {
             "Enable": true,
             "PublicRoot": "/orthanc/dicom-web/"
+         },
+          "AdvancedStorage": {
+            "Enable": true,
+            "MultipleStorages": {
+              "Storages": {
+                "files": "/var/lib/orthanc/files"
+              },
+              "CurrentWriteStorage": "files"
+            }
           }
         }
+
     networks:
       - orthanc_net
 
   orthanc-auth-service:
-    image: orthancteam/orthanc-auth-service:26.4.0
+    image: orthancteam/orthanc-auth-service:26.11.3
     ports: ["8000:8000"]
     volumes:
       - ./permissions.jsonc:/orthanc_auth_service/permissions.json
@@ -144,7 +160,7 @@ services:
       - orthanc_net
 
   keycloak:
-    image: orthancteam/orthanc-keycloak:26.4.0
+    image: orthancteam/orthanc-keycloak:26.11.3
     depends_on: [keycloak-db]
     restart: unless-stopped
     environment:
@@ -158,8 +174,14 @@ services:
       KC_HOSTNAME_STRICT: "true"
       KC_HTTP_ENABLED: "true"
       KC_PROXY_HEADERS: "xforwarded"
+      KC_SPI_THEME_CACHE_THEMES: "false"
+      KC_SPI_THEME_CACHE_TEMPLATES: "false"
+      KC_SPI_THEME_STATIC_MAX_AGE: "-1"
     networks:
       - orthanc_net
+    volumes:
+      - ./themes:/opt/keycloak/themes
+
 
   keycloak-db:
     image: postgres:18

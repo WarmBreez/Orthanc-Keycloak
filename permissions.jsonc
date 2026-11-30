@@ -29,7 +29,9 @@
         "view",
         "download",
         "share",
-        "send"
+        "send",
+        "modify",
+        "q-r-remote-modalities"
       ]
     },
     "external-role": {

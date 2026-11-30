@@ -1,2 +1,5 @@
 data/
 .env
+backfiles/
+dicom-modalities.json
+dicom-modalities.json.bak
